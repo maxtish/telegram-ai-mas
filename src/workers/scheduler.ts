@@ -235,7 +235,7 @@ ${chatHistory}`;
       );
 
       try {
-        const result = await runDeepSearch(decision.searchQuery);
+        const result = await runDeepSearch(decision.searchQuery, userBigInt);
         await bot.telegram.deleteMessage(Number(userId), statusMsg.message_id).catch(() => { });
 
         // 1. Отправляем фото, если нашлись

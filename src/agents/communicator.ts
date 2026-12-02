@@ -15,6 +15,17 @@ const moods = [
   "очень эмоциональное, впечатлительное (использует Вау, О Боже, много эмодзи)",
   "милое, заботливое, использует ласковые словечки"
 ];
+// Вспомогательная функция: красивое время по Германии
+function formatBerlinTime(date: Date): string {
+  return date.toLocaleString('de-DE', {
+    timeZone: 'Europe/Berlin',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  }); // Пример: "02.12., 19:48"
+}
+
 
 export async function generateReply(userId: bigint, useVoice: boolean = false): Promise<string> {
   const user = await prisma.user.findUnique({
@@ -22,6 +33,24 @@ export async function generateReply(userId: bigint, useVoice: boolean = false): 
     include: { persona: true }
   });
   if (!user || !user.persona) return "Entschuldigung, ich bin gerade beschäftigt.";
+
+
+
+
+  // Текущее время в Германии
+  const now = new Date();
+  const currentTimeStr = now.toLocaleTimeString('de-DE', {
+    timeZone: 'Europe/Berlin',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+  const currentDateStr = now.toLocaleDateString('de-DE', {
+    timeZone: 'Europe/Berlin',
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  });
 
   // 1. Достаем историю диалога
   const recentMessages = await prisma.message.findMany({
@@ -97,6 +126,7 @@ ${userAboutInfo}
   const systemPrompt = `Ты реальный человек из Германии.
 Твое имя: ${user.persona.name}, профессия: ${user.persona.profession}, живешь в: ${user.persona.city}. Стиль общения: ${user.persona.communicationStyle}.
 Твое текущее настроение: ${currentMood}.
+СЕЙЧАС В ГЕРМАНИИ: ${currentDateStr}, точное время: ${currentTimeStr}.
 ${memoryPrompt}
 ${studyPrompt}
 
@@ -111,9 +141,12 @@ ${studyPrompt}
   ];
 
   recentMessages.forEach(msg => {
+    const timeTag = formatBerlinTime(msg.createdAt);
+    const cleanText = msg.content.replace(/\[VOICE\] /g, '');
+
     messages.push({
       role: msg.sender === 'BOT' ? 'assistant' : 'user',
-      content: msg.content.replace(/\[VOICE\] /g, '')
+      content: `[${timeTag}] ${cleanText}`
     });
   });
 

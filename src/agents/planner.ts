@@ -7,6 +7,19 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 export async function planDay(userId: bigint) {
   console.log(`[Planner] Создаю расписание для ${userId}...`);
 
+
+  const now = new Date();
+  const currentTimeStr = now.toLocaleTimeString('de-DE', {
+    timeZone: 'Europe/Berlin',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+  const dayOfWeek = now.toLocaleDateString('de-DE', {
+    timeZone: 'Europe/Berlin',
+    weekday: 'long'
+  });
+
+
   const user = await prisma.user.findUnique({
     where: { id: userId },
     include: { persona: true }
@@ -28,7 +41,7 @@ export async function planDay(userId: bigint) {
 
   const prompt = `Ты планировщик инициативных сообщений для персонажа ${user.persona.name} (${user.persona.profession} из ${user.persona.city}).
 Собеседник: ${user.realName || 'друг'}. Его интересы/тема обучения: "${pickedTopic}".
-
+Сейчас в Германии: ${dayOfWeek}, ${currentTimeStr}.
 ЗАДАЧА:
 Запланируй 1 или 2 живых инициативных сообщения на ближайшие часы (например, через 4–6 часов, то есть от 14400 до 21600 секунд).
 

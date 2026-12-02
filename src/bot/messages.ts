@@ -235,7 +235,7 @@ export function setupMessageHandlers(bot: Telegraf) {
             );
 
             try {
-                const result = await runDeepSearch(text);
+                const result = await runDeepSearch(text, telegramId);
 
                 // Удаляем статусное сообщение
                 await ctx.telegram.deleteMessage(ctx.chat.id, statusMsg.message_id).catch(() => { });

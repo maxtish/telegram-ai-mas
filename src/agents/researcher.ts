@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import prisma from '../database';
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 const SERPER_API_KEY = process.env.SERPER_API_KEY!;
@@ -37,10 +38,20 @@ async function querySerper(endpoint: 'search' | 'shopping' | 'images', q: string
     }
 }
 
-export async function runDeepSearch(userQuery: string): Promise<ResearchResult> {
+export async function runDeepSearch(userQuery: string, userId: bigint): Promise<ResearchResult> {
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    const userContext = user
+        ? `ДАННЫЕ О ПОЛЬЗОВАТЕЛЕ (используй для персонализации, если это уместно):
+- Имя: ${user.realName || 'не указано'}
+- Интересы: ${user.interests.length > 0 ? user.interests.join(', ') : 'не указаны'}
+- О пользователе (город, параметры, работа, техника и т.д.): ${user.about || 'нет данных'}`
+        : '';
     // 1. ПЛАНИРОВЩИК ЗАПРОСОВ (быстрая модель)
     const planPrompt = `Ты планировщик глубокого поиска по Германии (Бавария).
 Запрос пользователя: "${userQuery}"
+
+${userContext}
 
 Определи тип запроса:
 - "shopping": если пользователь ищет товар, цены, где купить, ски-пассы, аренду, сравнение моделей.
@@ -108,6 +119,8 @@ export async function runDeepSearch(userQuery: string): Promise<ResearchResult> 
     // 3. ГЛУБОКИЙ АНАЛИЗ И СБОРКА ОТЧЕТА (старшая модель)
     const analysisPrompt = `Ты — экспертный аналитик и ассистент по покупкам и поиску в Германии (Бавария).
 Пользователь спросил: "${userQuery}"
+
+${userContext}
 
 Вот собранные данные из интернета:
 --- WEB SEARCH ---
