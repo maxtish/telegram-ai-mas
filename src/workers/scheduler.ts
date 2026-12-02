@@ -165,6 +165,8 @@ ${chatHistory}`;
 
   // 2. ВХОДЯЩИЕ СООБЩЕНИЯ (Диспетчер)
   if (type === 'process-inbox') {
+
+
     console.log(`[Dispatcher] Анализирую входящие для ${userId}...`);
 
     const decision = await evaluateInbox(userBigInt);
@@ -283,7 +285,27 @@ ${chatHistory}`;
       }, {
         delay: 10 * 60000, jobId: `ping-${userId}`
       });
+    } else if (decision.action === 'set_reminder') {
+      // 1. Сразу отвечаем "Ок" на немецком и сохраняем в историю
+      await prisma.message.create({
+        data: { userId: userBigInt, sender: 'BOT', content: decision.confirmReply }
+      });
+      await bot.telegram.sendMessage(Number(userId), decision.confirmReply);
+
+      // 2. Ставим отдельную задачу в BullMQ с уникальным ID (чтобы новые сообщения её не отменили)
+      await messageQueue.add('user-reminder', {
+        type: 'user-reminder',
+        userId: userId.toString(),
+        context: decision.reminderTask
+      }, {
+        delay: decision.delaySeconds * 1000,
+        jobId: `reminder-${userId}-${Date.now()}`
+      });
+
+      console.log(`[Reminder] Поставлено напоминание для ${userId} через ${decision.delaySeconds} сек.`);
     }
+
+
   }
 
   // 3. ИНИЦИАТИВА ОТ СЦЕНАРИСТА (Бот пишет первым)
@@ -310,12 +332,54 @@ ${timeInstruction}
 2. Не звучи как бот-помощник. Напиши это как сообщение в мессенджере другу (1-2 предложения, разговорный стиль).
 3. НЕ задавай вопрос в конце, если этого не требует контекст. Просто поделись мыслью.`;
 
-    const completion = await openai.chat.completions.create({ model: "gpt-6.2-sol", messages: [{ role: "system", content: systemPrompt }] });
+    const completion = await openai.chat.completions.create({
+      model: "gpt-6.2-sol",
+      messages: [{ role: "system", content: systemPrompt }]
+    });
     const replyText = completion.choices[0]?.message?.content;
 
     if (replyText) {
       await prisma.message.create({ data: { userId: user.id, sender: 'BOT', content: replyText } });
       await bot.telegram.sendMessage(Number(user.id), replyText);
+    }
+  }
+
+  // 4. СРАБАТЫВАНИЕ НАПОМИНАНИЯ ОТ ПОЛЬЗОВАТЕЛЯ
+  else if (type === 'user-reminder') {
+    console.log(`[Reminder] Сработало напоминание для ${userId}: ${context}`);
+    const user = await prisma.user.findUnique({ where: { id: userBigInt }, include: { persona: true } });
+    if (!user || !user.persona) return;
+
+    const nowTime = new Date().toLocaleTimeString('de-DE', {
+      timeZone: 'Europe/Berlin',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+
+    const prompt = `Ты реальный человек из Германии (${user.persona.city}). Имя: ${user.persona.name}.
+Сейчас в Германии: ${nowTime}.
+Пользователь ранее попросил тебя: "${context}". Время пришло!
+
+ЗАДАЧА:
+Напиши короткое, живое сообщение на НЕМЕЦКОМ (1-2 предложения), как настоящий друг в мессенджере:
+- Если он просил о чём-то напомнить — напомни чётко и по-дружески (можно добавить ⏰).
+- Если он просто просил написать через какое-то время — напиши живую реплику вроде "Hey, bin wieder da! Wie schaut's aus?" или продолжи мысль.
+Пиши ТОЛЬКО на немецком.`;
+
+    try {
+      const completion = await openai.chat.completions.create({
+        model: 'gpt-6-luna',
+        messages: [{ role: 'system', content: prompt }]
+      });
+
+      const replyText = completion.choices[0]?.message?.content || `⏰ Hey! Erinnerung: ${context}`;
+
+      await prisma.message.create({
+        data: { userId: user.id, sender: 'BOT', content: replyText }
+      });
+      await bot.telegram.sendMessage(Number(user.id), replyText);
+    } catch (err) {
+      console.error('[Reminder] Ошибка отправки напоминания:', err);
     }
   }
 }, { connection });

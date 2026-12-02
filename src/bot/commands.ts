@@ -166,6 +166,60 @@ export function setupCommands(bot: Telegraf) {
         ctx.reply("Расписание создано! Жди сообщений от бота в ближайшие пару минут. 😉");
     });
 
+    // Функция для экранирования HTML-символов, чтобы скобки в тексте не ломали разметку Telegram
+    function escapeHtml(str: string): string {
+        return str
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    bot.command('history', async (ctx) => {
+        const telegramId = BigInt(ctx.from.id);
+
+        const messages = await prisma.message.findMany({
+            where: { userId: telegramId },
+            orderBy: { createdAt: 'desc' },
+            take: 10
+        });
+
+        if (messages.length === 0) {
+            return ctx.reply('История переписки пока пуста.');
+        }
+
+        // Разворачиваем в хронологический порядок (от старых к новым)
+        messages.reverse();
+
+        let response = '📜 <b>Последние 10 сообщений из БД:</b>\n\n';
+
+        for (const msg of messages) {
+            const time = msg.createdAt.toLocaleString('de-DE', {
+                timeZone: 'Europe/Berlin',
+                day: '2-digit',
+                month: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+
+            const role = msg.sender === 'BOT' ? '🤖 <b>Бот</b>' : '👤 <b>Ты</b>';
+            const safeText = escapeHtml(msg.content);
+
+            response += `<code>[${time}]</code> ${role}:\n${safeText}\n\n`;
+        }
+
+        // Защита от лимита Telegram в 4096 символов
+        if (response.length > 4000) {
+            const chunks = response.match(/[\s\S]{1,4000}/g) || [];
+            for (const chunk of chunks) {
+                await ctx.reply(chunk, { parse_mode: 'HTML' });
+            }
+            return;
+        }
+
+        return ctx.reply(response, { parse_mode: 'HTML' });
+    });
+
+
     // ПРОСМОТР ДОСЬЕ
     bot.command('profile', async (ctx) => {
         const user = await prisma.user.findUnique({ where: { id: BigInt(ctx.from.id) } });
