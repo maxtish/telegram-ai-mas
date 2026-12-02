@@ -10,6 +10,7 @@ import { analyzeMistakes, processTeacherTask, startTeacherSession } from '../age
 import OpenAI from 'openai';
 import { analyzeUserProfile } from '../agents/profiler';
 import { transcribeAudio } from '../agents/voice';
+import { runDeepSearch } from '../agents/researcher';
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 export function setupMessageHandlers(bot: Telegraf) {
@@ -195,6 +196,84 @@ export function setupMessageHandlers(bot: Telegraf) {
       `;
             return ctx.reply(helpText, { parse_mode: 'HTML' });
         }
+
+
+        // ==========================================================
+        // КНОПКА: УМНЫЙ ПОИСК
+        // ==========================================================
+        if (text === '🔎 Умный поиск') {
+            await prisma.user.update({
+                where: { id: telegramId },
+                data: { botState: 'SEARCH_WAIT_QUERY' }
+            });
+
+            return ctx.reply(
+                `🔎 <b>Режим глубокого поиска</b>\n\n` +
+                `Напиши, что нужно найти или проанализировать (например: <i>"где дешевле купить Salomon S/Pro 100"</i> или <i>"цены на ски-пассы в Лофере"</i>).\n\n` +
+                `Я проверю немецкие магазины, доставку, Kleinanzeigen и соберу отчёт с фото.`,
+                {
+                    parse_mode: 'HTML',
+                    reply_markup: Markup.keyboard([['❌ Отмена']]).resize().reply_markup
+                }
+            );
+        }
+
+        // ==========================================================
+        // ОБРАБОТКА ЗАПРОСА НА ГЛУБОКИЙ ПОИСК
+        // ==========================================================
+        if (user.botState === 'SEARCH_WAIT_QUERY') {
+            // Возвращаем пользователя в обычный режим (или оставь SEARCH_WAIT_QUERY, если хочешь делать несколько поисков подряд)
+            await prisma.user.update({
+                where: { id: telegramId },
+                data: { botState: 'IDLE' }
+            });
+
+            await ctx.sendChatAction('typing');
+            const statusMsg = await ctx.reply(
+                `⏳ <i>Пробиваю немецкие магазины, доставку, Kleinanzeigen и собираю отчёт...</i>`,
+                { parse_mode: 'HTML', reply_markup: mainMenu.reply_markup } // укажи название твоей главной клавиатуры
+            );
+
+            try {
+                const result = await runDeepSearch(text);
+
+                // Удаляем статусное сообщение
+                await ctx.telegram.deleteMessage(ctx.chat.id, statusMsg.message_id).catch(() => { });
+
+                // 1. Сначала отправляем картинки альбомом (если нашлись)
+                if (result.images.length > 0) {
+                    try {
+                        const mediaGroup = result.images.map((url) => ({
+                            type: 'photo' as const,
+                            media: url
+                        }));
+                        await ctx.replyWithMediaGroup(mediaGroup);
+                    } catch (imgErr) {
+                        console.warn('[Researcher] Telegram не смог загрузить часть фото, пропускаем альбом:', imgErr);
+                    }
+                }
+
+                // 2. Отправляем сам отчёт (отключаем превью ссылок, чтобы не захламлять чат)
+                await ctx.reply(result.reportHtml, {
+                    parse_mode: 'HTML',
+                    link_preview_options: { is_disabled: true }
+                });
+
+                // 3. Сохраняем выжимку в историю для памяти персоны
+                await prisma.message.createMany({
+                    data: [
+                        { userId: telegramId, sender: 'USER', content: `[ПОИСК]: ${text}` },
+                        { userId: telegramId, sender: 'BOT', content: `[РЕЗУЛЬТАТ ПОИСКА]: ${result.contextSummary}` }
+                    ]
+                });
+
+                return;
+            } catch (err) {
+                console.error('[Researcher] Ошибка поиска:', err);
+                return ctx.reply('Произошла ошибка при поиске. Попробуй переформулировать запрос.');
+            }
+        }
+
 
 
         // ==========================================================

@@ -7,6 +7,7 @@ import { evaluateInbox } from '../agents/dispatcher';
 import { generateReply } from '../agents/communicator';
 import { planDay } from '../agents/planner';
 import { generateVoice } from '../agents/voice';
+import { runDeepSearch } from '../agents/researcher';
 
 
 const connection = new IORedis({ maxRetriesPerRequest: null });
@@ -225,7 +226,53 @@ ${chatHistory}`;
 
 
 
-    } else if (decision.action === 'user_busy') {
+    } else if (decision.action === 'deep_search') {
+      await bot.telegram.sendChatAction(Number(userId), 'typing');
+      const statusMsg = await bot.telegram.sendMessage(
+        Number(userId),
+        `🔎 <i>Einen Moment, ich schau mal kurz...</i>`,
+        { parse_mode: 'HTML' }
+      );
+
+      try {
+        const result = await runDeepSearch(decision.searchQuery);
+        await bot.telegram.deleteMessage(Number(userId), statusMsg.message_id).catch(() => { });
+
+        // 1. Отправляем фото, если нашлись
+        if (result.images.length > 0) {
+          try {
+            await bot.telegram.sendMediaGroup(
+              Number(userId),
+              result.images.map((url) => ({ type: 'photo' as const, media: url }))
+            );
+          } catch (imgErr) {
+            console.warn('[Scheduler] Не удалось отправить фото:', imgErr);
+          }
+        }
+
+        // 2. Отправляем отчёт
+        await bot.telegram.sendMessage(Number(userId), result.reportHtml, {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true }
+        });
+
+        // 3. Сохраняем КОРОТКУЮ выжимку в историю, чтобы персона всё помнила
+        await prisma.message.create({
+          data: {
+            userId: userBigInt,
+            sender: 'BOT',
+            content: `[РЕЗУЛЬТАТ ПОИСКА]: ${result.contextSummary}`
+          }
+        });
+      } catch (err) {
+        console.error('[Scheduler] Ошибка deep_search:', err);
+        await bot.telegram.sendMessage(Number(userId), 'Не получилось быстро пробить инфу, попробуй спросить чуть иначе.');
+      }
+
+
+    }
+
+    else if (decision.action === 'user_busy') {
       const replyText = "Alles klar, sag Bescheid wenn du Zeit hast! 👍";
       await prisma.message.create({ data: { userId: userBigInt, sender: 'BOT', content: replyText } });
       await bot.telegram.sendMessage(Number(userId), replyText);

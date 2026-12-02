@@ -121,11 +121,28 @@ export async function evaluateInbox(userId: bigint) {
   let decision;
 
   // Распределяем задачи между диспетчерами
-  if (hasCyrillic) {
-    decision = await evaluateRussianInbox(inboxText, user.persona);
-  } else {
-    decision = await evaluateGermanInbox(inboxText, user.persona, timeString, dayOfWeek);
+  // Запускаем основной диспетчер и детектор поиска ПАРАЛЛЕЛЬНО
+  const [mainDecision, searchDecision] = await Promise.all([
+    hasCyrillic
+      ? evaluateRussianInbox(inboxText, user.persona)
+      : evaluateGermanInbox(inboxText, user.persona, timeString, dayOfWeek),
+    detectSearchIntent(inboxText)
+  ]);
+
+  // Если по смыслу нужен глубокий поиск — перехватываем управление
+  if (searchDecision.needsSearch && searchDecision.searchQuery) {
+    console.log(`[Dispatcher] Сработал смысловой поиск: "${searchDecision.searchQuery}" (${searchDecision.reason})`);
+    return {
+      action: 'deep_search',
+      searchQuery: searchDecision.searchQuery,
+      delayMinutes: 0,
+      useVoice: false,
+      reason: searchDecision.reason
+    };
   }
+
+  decision = mainDecision;
+  ;
 
   // --- ЖЕСТКОЕ ПРАВИЛО 90% ---
   // Если юзер прислал голосовое, мы математически с вероятностью 90% заставляем бота ответить голосом.
@@ -140,4 +157,40 @@ export async function evaluateInbox(userId: bigint) {
   }
 
   return decision;
+}
+
+
+// ============================================================================
+// ДИСПЕТЧЕР 3: СМЫСЛОВОЙ ДЕТЕКТОР ПОИСКА (РАБОТАЕТ ПАРАЛЛЕЛЬНО)
+// ============================================================================
+async function detectSearchIntent(inboxText: string) {
+  const prompt = `Ты детектор намерения поиска в интернете.
+Проанализируй входящие сообщения пользователя и определи, нужны ли АКТУАЛЬНЫЕ данные из интернета, чтобы полноценно ответить.
+
+Входящие сообщения:
+${inboxText}
+
+КОГДА СТАВИТЬ needsSearch: true:
+- Спрашивает актуальные цены, где дешевле купить, сравнивает товары или ищет б/у (даже без слова "найди", например: "Интересно, почем сейчас Salomon S/Pro?" или "Was kostet der Skipass in Lofer?").
+- Спрашивает свежие новости, расписание, открытие трасс, погоду на курорте, акции, характеристики конкретной модели.
+
+КОГДА СТАВИТЬ needsSearch: false:
+- Обычная болтовня, рассказ о себе ("Вчера катался на лыжах", "Хочу купить новые ботинки, но пока думаю").
+- Просьба перевести слово или объяснить грамматику немецкого.
+- Короткие реплики ("Ок", "Привет", "Как дела?").
+
+Верни СТРОГО JSON:
+{
+  "needsSearch": boolean,
+  "searchQuery": "Чётко сформулированный поисковый запрос на основе смысла сообщения (или null)",
+  "reason": "Краткая причина"
+}`;
+
+  const completion = await openai.chat.completions.create({
+    model: 'gpt-6-luna',
+    messages: [{ role: 'system', content: prompt }],
+    response_format: { type: 'json_object' }
+  });
+
+  return JSON.parse(completion.choices[0]?.message?.content || '{"needsSearch": false, "searchQuery": null}');
 }
